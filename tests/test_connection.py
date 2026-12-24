@@ -266,6 +266,20 @@ async def test_disallowed_origin_is_rejected():
             assert srv.is_connected
 
 
+@pytest.mark.parametrize("origin", ["https://evil.example", None])
+async def test_disallowed_origin_is_logged_once(caplog: pytest.LogCaptureFixture, origin):
+    """A client that retries forever must be visible in the log, but not flood it."""
+    async with SpotifyServer(port=0, allowed_origins=[SPOTIFY_DESKTOP_ORIGIN]) as srv:
+        for _ in range(3):
+            with pytest.raises(InvalidStatus):
+                await connect(_url(srv), origin=origin)
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "127.0.0.1" in warnings[0]
+    assert repr(origin) in warnings[0]
+
+
 async def test_stop_fails_pending_requests_and_disconnects(open_server: SpotifyServer):
     ws = await _connect_client(open_server)
     await open_server.wait_for_connection(timeout=2)

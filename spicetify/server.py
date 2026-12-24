@@ -11,7 +11,8 @@ from typing import Any, cast
 
 from typing_extensions import Self
 from websockets.asyncio.server import Server, ServerConnection, serve
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidOrigin
+from websockets.http11 import Request, Response
 from websockets.typing import Origin
 
 from .exceptions import (
@@ -127,6 +128,7 @@ class SpotifyServer:
         self._client_protocol_version: int | None = None
         self._client_version: str | None = None
         self._last_rejected_host: str | None = None
+        self._last_rejected_origin: tuple[str, str | None] | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -623,6 +625,7 @@ class SpotifyServer:
             self.port,
             ssl=ssl_ctx,
             origins=cast("Sequence[Origin | None] | None", self.allowed_origins),
+            process_response=self._log_rejected_origin,
         )
         scheme = "wss" if ssl_ctx else "ws"
         logger.info("Server started on %s://%s:%d", scheme, self.host, self.port)
@@ -660,6 +663,20 @@ class SpotifyServer:
         level = logging.DEBUG if host == self._last_rejected_host else logging.WARNING
         self._last_rejected_host = host
         logger.log(level, "Rejected connection from %s: invalid or missing API key.", host)
+
+    def _log_rejected_origin(
+        self, websocket: ServerConnection, request: Request, _response: Response
+    ) -> None:
+        """Warn about a client with a disallowed origin, but not again for each of its retries.
+
+        websockets rejects it during the handshake, before ``_handler`` runs.
+        """
+        if not isinstance(websocket.protocol.handshake_exc, InvalidOrigin):
+            return
+        rejected = (_remote_host(websocket), request.headers.get("Origin"))
+        level = logging.DEBUG if rejected == self._last_rejected_origin else logging.WARNING
+        self._last_rejected_origin = rejected
+        logger.log(level, "Rejected connection from %s: origin %r is not allowed.", *rejected)
 
     async def _handler(self, websocket: ServerConnection) -> None:
         """Handle one client connection from handshake to close.
