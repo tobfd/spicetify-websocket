@@ -4,13 +4,40 @@ on:
   push:
     branches: [ "main", "master" ]
   pull_request:
-    branches: [ "main", "master" ]
+  # The end-to-end job tests against the extension's default branch, which can
+  # change without a commit here. Run weekly to catch protocol drift.
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff
+
+      - name: Run Ruff Linting
+        run: ruff check --no-fix .
+
+      - name: Run Ruff Format Check
+        run: ruff format --check .
+
   test:
+    name: Pytest (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -30,8 +57,66 @@ jobs:
           pip install -e .
           pip install -r requirements-dev.txt
 
-      - name: Run Ruff Linting
-        run: ruff check .
+      - name: Run Pytest
+        run: pytest
+
+  test-latest-deps:
+    name: Pytest (newest allowed dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install newest allowed dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade -e . pytest pytest-asyncio pytest-cov
+          pip list | grep -iE "websockets|pydantic"
 
       - name: Run Pytest
         run: pytest
+
+  e2e:
+    name: End-to-end with spicetify-connect-api
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Always the extension's released code (its default branch is what the
+      # Marketplace serves). A configurable ref would let scheduled and manual
+      # runs execute code from any branch in the default-branch context.
+      - name: Check out spicetify-connect-api
+        uses: actions/checkout@v4
+        with:
+          repository: tobfd/spicetify-connect-api
+          ref: master
+          path: spicetify-connect-api
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install -r requirements-dev.txt
+
+      - name: Run end-to-end tests
+        env:
+          SPICETIFY_EXTENSION_DIR: spicetify-connect-api
+        run: pytest tests/e2e -v -rs --no-cov
+
