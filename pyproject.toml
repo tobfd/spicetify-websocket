@@ -39,6 +39,7 @@ dynamic = ["version"]
 Github = "https://github.com/tobfd/spicetify-websocket"
 Documentation = "https://spicetify-websocket.readthedocs.io"
 Changelog = "https://github.com/tobfd/spicetify-websocket/releases"
+Issues = "https://github.com/tobfd/spicetify-websocket/issues"
 
 [tool.setuptools.dynamic]
 version = {attr = "spicetify.__version__"}
