@@ -9,11 +9,6 @@ on:
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
-    inputs:
-      extension_ref:
-        description: "spicetify-connect-api branch, tag or commit for the end-to-end tests"
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -90,14 +85,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
+      # Always the extension's released code (its default branch is what the
+      # Marketplace serves). A configurable ref would let scheduled and manual
+      # runs execute code from any branch in the default-branch context.
       - name: Check out spicetify-connect-api
         uses: actions/checkout@v4
         with:
           repository: tobfd/spicetify-connect-api
-          # Manual input, then the repository variable SPICETIFY_EXTENSION_REF, then master.
-          ref: ${{ inputs.extension_ref || vars.SPICETIFY_EXTENSION_REF || 'master' }}
+          ref: master
           path: spicetify-connect-api
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

@@ -34,7 +34,7 @@ git clone https://github.com/tobfd/spicetify-connect-api ../spicetify-connect-ap
 SPICETIFY_EXTENSION_DIR=../spicetify-connect-api pytest tests/e2e
 ```
 
-Without `SPICETIFY_EXTENSION_DIR` they are skipped. Tests for newer protocol features are skipped automatically when the extension is older. CI runs them against the extension's `master` branch on every pull request and weekly; to test against another branch, run the workflow manually with `extension_ref` or set the repository variable `SPICETIFY_EXTENSION_REF`.
+Without `SPICETIFY_EXTENSION_DIR` they are skipped. Tests for newer protocol features are skipped automatically when the extension is older. CI runs them against the extension's `master` branch on every pull request, weekly and on demand. To test an unreleased extension branch, check it out locally and point `SPICETIFY_EXTENSION_DIR` at it.
 
 ---
 
