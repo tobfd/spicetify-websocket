@@ -5,13 +5,14 @@ import json
 import logging
 import ssl
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from typing_extensions import Self
 from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
+from websockets.typing import Origin
 
 from .exceptions import (
     NotConnectedError,
@@ -101,6 +102,11 @@ class SpotifyServer:
         allowed_origins: Sequence[str | None] | None = None,
         auth_timeout: float = 10.0,
     ) -> None:
+        if api_key == "":
+            # The extension treats an empty key as "no key" and sends no token, so it
+            # could never authenticate. Do not silently disable authentication either.
+            raise ValueError("api_key must not be empty; use None to disable authentication.")
+
         self.host = host
         self.port = port
         self.api_key = api_key
@@ -112,7 +118,7 @@ class SpotifyServer:
 
         self.websocket: ServerConnection | None = None
         self.server: Server | None = None
-        self._pending_requests: dict[str, asyncio.Future] = {}
+        self._pending_requests: dict[str, asyncio.Future[dict]] = {}
         self._connected_event = asyncio.Event()
         self._event_callbacks: dict[str, list[Callable]] = {}
         self._connect_callbacks: list[Callable[[], Any]] = []
@@ -270,6 +276,21 @@ class SpotifyServer:
         """
         return self.on("HeartChanged")(func)
 
+    def on_buffering_changed(
+        self, func: Callable[[PlayerState], Any]
+    ) -> Callable[[PlayerState], Any]:
+        """Register a callback for the ``BufferingChanged`` event.
+
+        Sent by spicetify-connect-api 0.4.0 and newer when Spotify finished buffering.
+
+        Args:
+            func: Callback function receiving a :class:`PlayerState` object.
+
+        Returns:
+            The original callback, unchanged.
+        """
+        return self.on("BufferingChanged")(func)
+
     def on_ping(self, func: Callable[[datetime], Any]) -> Callable[[datetime], Any]:
         """Register a callback for the ``Ping`` heartbeat event.
 
@@ -327,22 +348,22 @@ class SpotifyServer:
         """
         # noinspection broad-exception
         try:
-            if inspect.iscoroutinefunction(callback):
-
-                async def _run_async() -> None:
-                    # noinspection broad-exception
-                    try:
-                        await callback(*args)
-                    except Exception:
-                        logger.exception("Error executing async callback for %s", label)
-
-                task = asyncio.create_task(_run_async())
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
-            else:
-                callback(*args)
+            result = callback(*args)
         except Exception:
             logger.exception("Error executing callback for %s", label)
+            return
+        # Checking the result instead of the function also covers partials, lambdas
+        # and callable objects that return a coroutine.
+        if inspect.isawaitable(result):
+            self._spawn(self._await_callback(result, label))
+
+    async def _await_callback(self, awaitable: Awaitable[Any], label: str) -> None:
+        """Await the result of an async callback and log its errors."""
+        # noinspection broad-exception
+        try:
+            await awaitable
+        except Exception:
+            logger.exception("Error executing async callback for %s", label)
 
     async def _dispatch_event(self, event_name: str, payload: dict[str, Any]) -> None:
         """Dispatch an incoming event to all registered callbacks.
@@ -475,7 +496,7 @@ class SpotifyServer:
         except Exception:
             logger.debug("Error while closing connection", exc_info=True)
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         """Run a coroutine in the background and keep a reference to its task."""
         task = asyncio.create_task(coro)
         self._background_tasks.add(task)
@@ -568,22 +589,25 @@ class SpotifyServer:
             request.token = self.api_key
 
         loop = asyncio.get_running_loop()
-        future = loop.create_future()
+        future: asyncio.Future[dict] = loop.create_future()
         self._pending_requests[request.requestId] = future
 
         json_data = request.model_dump_json(exclude_none=True)
         logger.debug("Send request: %s (%s)", request.requestName, request.requestId)
-        try:
+
+        async def send_and_wait() -> dict:
             await websocket.send(json_data)
-        except ConnectionClosed as err:
-            self._pending_requests.pop(request.requestId, None)
-            raise NotConnectedError("The connection to Spicetify was lost.") from err
+            return await future
 
         try:
-            return await asyncio.wait_for(future, timeout=timeout)
+            return await asyncio.wait_for(send_and_wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            self._pending_requests.pop(request.requestId, None)
             raise RequestTimeoutError(request.requestName, timeout) from None
+        except ConnectionClosed as err:
+            raise NotConnectedError("The connection to Spicetify was lost.") from err
+        finally:
+            # Also reached when the caller is cancelled while waiting.
+            self._pending_requests.pop(request.requestId, None)
 
     async def start(self) -> None:
         """Start the WebSocket server."""
@@ -597,7 +621,7 @@ class SpotifyServer:
             self.host,
             self.port,
             ssl=ssl_ctx,
-            origins=self.allowed_origins,
+            origins=cast("Sequence[Origin | None] | None", self.allowed_origins),
         )
         scheme = "wss" if ssl_ctx else "ws"
         logger.info("Server started on %s://%s:%d", scheme, self.host, self.port)
@@ -997,7 +1021,7 @@ class SpotifyServer:
             UnauthorizedError: If the API key token is invalid or missing.
         """
         response = await self._send_command(_GetVolumeRequest())
-        return response.get("payload", {}).get("level", 0) * 100
+        return round(response.get("payload", {}).get("level", 0) * 100, 2)
 
     async def get_current_track(self) -> TrackInfo | None:
         """Get the current track information from Spicetify.

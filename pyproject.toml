@@ -20,6 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
+    "Typing :: Typed",
     "Topic :: Utilities",
     "Topic :: Software Development :: Libraries",
     "Topic :: Software Development :: Libraries :: Python Modules"
@@ -60,6 +61,10 @@ extend-select = [
 [tool.pytest.ini_options]
 addopts = "--cov=spicetify --cov-report=term-missing --cov-report=html"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.setuptools.packages.find]
 include = ["spicetify*"]
+
+[tool.setuptools.package-data]
+spicetify = ["py.typed"]

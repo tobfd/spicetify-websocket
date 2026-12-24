@@ -102,7 +102,7 @@ All state-related event handlers receive a comprehensive [`PlayerState`](https:/
 | `ShuffleChanged` | `@server.on_shuffle_changed` | `PlayerState` | Fired when shuffle mode is toggled. |
 | `SeekChanged` | `@server.on_seek_changed` | `PlayerState` | Fired when timeline position is manually changed. |
 | `HeartChanged` | `@server.on_heart_changed` | `PlayerState` | Fired when the active track's heart/like status changes. |
-| `BufferingChanged` | `@server.on("BufferingChanged")` | `PlayerState` | Fired when Spotify finishes buffering (extension 0.4.0+). |
+| `BufferingChanged` | `@server.on_buffering_changed` | `PlayerState` | Fired when Spotify finishes buffering (extension 0.4.0+). |
 | `Ping` | `@server.on_ping` | `datetime` (UTC) | Fired on periodic heartbeat pings from Spicetify. |
 
 ### Connection Lifecycle Hooks

@@ -30,6 +30,28 @@ def _convert_spotify_image_url(url: str | None) -> str | None:
     return None
 
 
+def _spotify_web_url(uri: str | None) -> str | None:
+    """Convert a Spotify URI to its ``open.spotify.com`` URL.
+
+    Args:
+        uri: Spotify URI, for example ``spotify:track:<id>``.
+
+    Returns:
+        The web URL, or None if the item has no web page (for example local files).
+    """
+    if not uri or not uri.startswith("spotify:"):
+        return None
+    parts = uri.split(":")[1:]
+    if len(parts) >= 3 and parts[0] == "user":
+        # Legacy form spotify:user:<name>:playlist:<id> and spotify:user:<name>:collection
+        parts = parts[2:]
+    if parts[0] == "collection":
+        return "https://open.spotify.com/collection/tracks"
+    if len(parts) < 2 or parts[0] == "local" or not parts[1]:
+        return None
+    return f"https://open.spotify.com/{parts[0]}/{parts[1]}"
+
+
 def _parse_optional_bool(value: Any) -> bool | None:
     """Safely parse boolean values from raw JSON strings or booleans, returning None if missing."""
     if value is None:
@@ -252,9 +274,9 @@ class ArtistInfo(BaseModel):
         return f"{self.name} ({self.uri})"
 
     @property
-    def url(self) -> str:
-        """Return the Spotify web URL for the artist."""
-        return f"https://open.spotify.com/artist/{self.uri.split(':')[-1]}"
+    def url(self) -> str | None:
+        """Return the Spotify web URL for the artist, or None if it has none."""
+        return _spotify_web_url(self.uri)
 
 
 class AlbumInfo(BaseModel):
@@ -280,9 +302,9 @@ class AlbumInfo(BaseModel):
         return f"{self.name} ({self.uri})"
 
     @property
-    def url(self) -> str:
-        """Return the Spotify web URL for the album."""
-        return f"https://open.spotify.com/album/{self.uri.split(':')[-1]}"
+    def url(self) -> str | None:
+        """Return the Spotify web URL for the album (or show), or None if it has none."""
+        return _spotify_web_url(self.uri)
 
 
 class TrackImages(BaseModel):
@@ -340,9 +362,9 @@ class TrackInfo(BaseModel):
         return f"{self.title} by {artist_names} from the album '{album_name}'"
 
     @property
-    def url(self) -> str:
-        """Return the Spotify web URL for the track."""
-        return f"https://open.spotify.com/track/{self.uri.split(':')[-1]}"
+    def url(self) -> str | None:
+        """Return the Spotify web URL for the track or episode, or None for local files."""
+        return _spotify_web_url(self.uri)
 
     @property
     def duration_seconds(self) -> float:
@@ -534,12 +556,7 @@ class PlaybackContext(BaseModel):
     @property
     def url(self) -> str | None:
         """Return the Spotify web URL for the playback context."""
-        if not self.uri or not self.uri.startswith("spotify:"):
-            return None
-        parts = self.uri.split(":")
-        if len(parts) >= 3:
-            return f"https://open.spotify.com/{parts[1]}/{parts[2]}"
-        return None
+        return _spotify_web_url(self.uri)
 
     @property
     def owner_url(self) -> str | None:
