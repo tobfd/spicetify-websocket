@@ -28,7 +28,7 @@ import pytest
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from spicetify import RequestFailedError, SpotifyServer
+from spicetify import PlayerState, RequestFailedError, SpotifyServer
 
 EXTENSION_DIR = os.environ.get("SPICETIFY_EXTENSION_DIR")
 HERE = Path(__file__).parent
@@ -253,6 +253,22 @@ async def test_song_change_and_buffering_events(
     assert names == ["SongChanged", "BufferingChanged"]
 
 
+async def test_seek_is_reported_while_paused(server: SpotifyServer, extension: Extension) -> None:
+    extension.require_protocol(1)
+    states: list[PlayerState] = []
+    server.on_state_changed(states.append)
+
+    await extension.command("pause")
+    await extension.wait_for(lambda: len(states) == 1)
+    await extension.command("seek 90000")
+    await extension.wait_for(lambda: len(states) == 2)
+    await asyncio.sleep(0.3)
+
+    assert [state.event_name for state in states] == ["PlayPauseChanged", "SeekChanged"]
+    assert states[1].is_playing is False
+    assert states[1].position_ms == 90000
+
+
 async def test_wrong_api_key_is_rejected(server: SpotifyServer) -> None:
     ext = Extension()
     await ext.start(_url(server), api_key="wrong-key")
@@ -260,6 +276,12 @@ async def test_wrong_api_key_is_rejected(server: SpotifyServer) -> None:
         await ext.wait_for(lambda: any(e["type"] == "sent" for e in ext.events))
         await asyncio.sleep(0.5)
         assert not server.is_connected
+
+        # The close code tells the extension why, so it can tell the user.
+        ext.require_protocol(1)
+        errors = [e["text"] for e in ext.events if e["type"] == "notification" and e["isError"]]
+        assert len(errors) == 1
+        assert "API key" in errors[0]
     finally:
         await ext.stop()
 

@@ -130,7 +130,7 @@ All of them derive from `SpicetifyError`. The message format is specified in the
 ## 🔐 Connection & Security Model
 
 - **Authentication on the first message:** A new connection becomes active only after it sends its first valid message (the extension sends `InitialState` right after connecting). With an `api_key`, that message must carry the matching token. Until then the connection receives no commands and never sees the key.
-- **Silent clients are closed:** Connections that do not authenticate within `auth_timeout` seconds (default `10`) are closed with code `1008`.
+- **Other clients are closed:** A connection whose first message carries a wrong token is closed immediately, and one that does not authenticate within `auth_timeout` seconds (default `10`) as well. Both use close code `1008`.
 - **One active client:** When a new client authenticates, it replaces the previous connection, which is then closed. Pending requests on the old connection fail immediately with `NotConnectedError`.
 - **Origin allowlist (recommended):** Pass `allowed_origins=[SPOTIFY_DESKTOP_ORIGIN]` to reject browser pages from other sites (cross-site WebSocket hijacking). Clients that send no `Origin` header (for example Python scripts) are rejected too; add `None` to the list to allow them.
 - **Use WSS outside localhost:** The API key travels inside the messages, so use `wss://` (see the guides) whenever the server is reachable from your network.

@@ -97,6 +97,32 @@ async def test_client_with_wrong_token_never_becomes_active(server: SpotifyServe
             await server.play()
 
 
+async def test_wrong_token_closes_the_connection_immediately(caplog: pytest.LogCaptureFixture):
+    """The close code tells the extension at once that its key is wrong."""
+
+    async def rejected_code(server: SpotifyServer) -> int | None:
+        async with connect(_url(server)) as ws:
+            await ws.send(_initial_state("wrong-key"))
+            with pytest.raises(ConnectionClosed) as exc_info:
+                await asyncio.wait_for(ws.recv(), timeout=1)
+        return exc_info.value.rcvd.code if exc_info.value.rcvd else None
+
+    def warnings() -> int:
+        return sum("API key" in r.message for r in caplog.records if r.levelname == "WARNING")
+
+    async with SpotifyServer(port=0, api_key=API_KEY, auth_timeout=30) as server:
+        assert await rejected_code(server) == 1008
+        assert await rejected_code(server) == 1008
+        # The extension keeps retrying, so the log must not repeat the warning each time.
+        assert warnings() == 1
+
+        client = await _connect_client(server, API_KEY)
+        await server.wait_for_connection(timeout=2)
+        await client.close()
+        assert await rejected_code(server) == 1008
+        assert warnings() == 2
+
+
 async def test_silent_client_is_closed_after_auth_timeout(server: SpotifyServer):
     async with connect(_url(server)) as ws:
         with pytest.raises(ConnectionClosed) as exc_info:

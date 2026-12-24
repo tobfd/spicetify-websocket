@@ -322,7 +322,7 @@ async def test_handler_token_filtering():
     msg_bad = json.dumps({"token": "wrong-token", "eventName": "SongChanged", "payload": {}})
     msg_good = json.dumps({"token": "correct-token", "eventName": "SongChanged", "payload": {}})
 
-    ws_mock = _make_mock_ws(msg_bad, msg_good)
+    ws_mock = _make_mock_ws(msg_good, msg_bad)
     await server._handler(ws_mock)
     await asyncio.sleep(0)
 

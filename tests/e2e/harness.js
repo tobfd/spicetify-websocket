@@ -4,7 +4,8 @@
 // Usage: node harness.js <extension.js> <server_url> <api_key> <player_data.json>
 //
 // Writes one JSON line per observable action to stdout and reads control commands
-// from stdin (one per line): "songchange", "buffering on", "buffering off", "exit".
+// from stdin (one per line): "songchange", "buffering on", "buffering off",
+// "pause", "seek <ms>", "exit".
 "use strict";
 
 const fs = require("node:fs");
@@ -36,8 +37,23 @@ const storage = new Map([
     ["spicetify-connect-api:api_key", apiKey],
     ["spicetify-connect-api:reconnect_interval", "1000"]
 ]);
-const player = { volume: 0.42, heart: true, repeat: 0, shuffle: false, progress: 5000 };
+const player = {
+    volume: 0.42,
+    heart: true,
+    repeat: 0,
+    shuffle: false,
+    paused: false,
+    position: { ms: 5000, at: Date.now() },
+    // Like Spicetify, the position advances with the clock while playing.
+    get progress() {
+        return this.position.ms + (this.paused ? 0 : Date.now() - this.position.at);
+    },
+    set progress(ms) {
+        this.position = { ms, at: Date.now() };
+    }
+};
 const listeners = {};
+const updateListeners = [];
 const call = (name) => (...args) => emit("call", { name, args });
 
 const Spicetify = {
@@ -65,7 +81,7 @@ const Spicetify = {
         getMute: () => player.volume === 0,
         getProgress: () => player.progress,
         getVolume: () => player.volume,
-        isPlaying: () => true,
+        isPlaying: () => !player.paused,
         getShuffle: () => player.shuffle,
         getRepeat: () => player.repeat,
         playUri: async (uri) => {
@@ -74,6 +90,14 @@ const Spicetify = {
         },
         addEventListener: (type, callback) => {
             (listeners[type] = listeners[type] || []).push(callback);
+        },
+        // Spotify's own player, which fires "update" on every state change.
+        origin: {
+            _events: {
+                addListener: (type, callback) => {
+                    if (type === "update") updateListeners.push(callback);
+                }
+            }
         }
     },
     Platform: {
@@ -135,6 +159,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         (listeners.songchange || []).forEach((callback) => callback({ data: playerData }));
     } else if (command === "buffering") {
         playerData.isBuffering = argument === "on";
+    } else if (command === "pause") {
+        const { progress } = player;
+        player.paused = true;
+        player.progress = progress;
+        (listeners.onplaypause || []).forEach((callback) => callback({ data: playerData }));
+    } else if (command === "seek") {
+        player.progress = Number(argument);
+        updateListeners.forEach((callback) => callback({ data: playerData }));
     } else if (command === "exit") {
         process.exit(0);
     }

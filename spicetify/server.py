@@ -70,8 +70,8 @@ class SpotifyServer:
     first valid message (the extension sends ``InitialState`` right after
     connecting). If an ``api_key`` is configured, that message must carry the
     matching token. Until then the connection receives no commands and never
-    sees the API key. Connections that stay silent or unauthorized for
-    ``auth_timeout`` seconds are closed. When a new client authenticates, it
+    sees the API key. A wrong token closes the connection immediately, silence
+    after ``auth_timeout`` seconds. When a new client authenticates, it
     replaces the previous active connection, which is then closed.
 
     Note:
@@ -126,6 +126,7 @@ class SpotifyServer:
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._client_protocol_version: int | None = None
         self._client_version: str | None = None
+        self._last_rejected_host: str | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -653,6 +654,13 @@ class SpotifyServer:
         )
         await self._close_quietly(websocket, _CLOSE_POLICY_VIOLATION, "Unauthorized")
 
+    def _log_rejection(self, websocket: ServerConnection) -> None:
+        """Warn about a client with a wrong API key, but not again for each of its retries."""
+        host = _remote_host(websocket)
+        level = logging.DEBUG if host == self._last_rejected_host else logging.WARNING
+        self._last_rejected_host = host
+        logger.log(level, "Rejected connection from %s: invalid or missing API key.", host)
+
     async def _handler(self, websocket: ServerConnection) -> None:
         """Handle one client connection from handshake to close.
 
@@ -661,7 +669,6 @@ class SpotifyServer:
         """
         logger.debug("Incoming connection from %s.", _remote_host(websocket))
         authenticated = False
-        warned_unauthorized = False
         auth_timer = asyncio.create_task(self._enforce_auth_timeout(websocket))
         try:
             async for message in websocket:
@@ -670,19 +677,21 @@ class SpotifyServer:
                     continue
 
                 if not self._is_authorized(data):
-                    if not warned_unauthorized:
-                        logger.warning(
-                            "Dropped message from %s: invalid or missing API key token.",
-                            _remote_host(websocket),
-                        )
-                        warned_unauthorized = True
-                    continue
+                    if authenticated:
+                        logger.debug("Dropped a message with an invalid or missing API key.")
+                        continue
+                    # Close right away instead of waiting for the timeout, so the
+                    # extension can tell the user that its key is wrong.
+                    self._log_rejection(websocket)
+                    await self._close_quietly(websocket, _CLOSE_POLICY_VIOLATION, "Unauthorized")
+                    return
 
                 if data.get("eventName") == "InitialState":
                     self._update_client_info(data.get("payload"))
 
                 if not authenticated:
                     authenticated = True
+                    self._last_rejected_host = None
                     auth_timer.cancel()
                     self._activate_connection(websocket)
 
